@@ -1,0 +1,730 @@
+"use client";
+ 
+import { useState, useEffect } from "react";
+import { useRouter, useParams } from "next/navigation";
+import Link from "next/link";
+import toast from "react-hot-toast";
+import { PermissionGuard } from "@/components/auth/permission-guard";
+import { useSidebarCollapse } from "@/hooks/use-sidebar-collapse";
+import { Breadcrumb } from "@/components/ui/breadcrumb";
+import Footer from "@/components/layout/footer";
+import LoadingButton from "@/components/LoadingButton";
+import { PERMISSIONS } from "@/constants/permissions";
+import Select from "react-select";
+import { ArrowLeft } from "lucide-react";
+ 
+interface Employee {
+  _id: string;
+  employeeId: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone?: string;
+  dateOfBirth?: string;
+  dateOfJoining: string;
+  department: string | { _id: string; name: string };
+  designation: string | { _id: string; title: string };
+  reportingManager?: string;
+  address?: string;
+  emergencyContact?: string;
+  isActive: boolean;
+}
+ 
+interface Department {
+  _id: string;
+  name: string;
+  isActive: boolean;
+}
+ 
+interface Designation {
+  _id: string;
+  title: string;
+  isActive: boolean;
+}
+ 
+export default function EditEmployeePage() {
+  const router = useRouter();
+  const params = useParams();
+  const employeeId = params?.id as string;
+  const isSidebarCollapsed = useSidebarCollapse();
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [designations, setDesignations] = useState<Designation[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [employee, setEmployee] = useState<Employee | null>(null);
+  const [formData, setFormData] = useState({
+    firstName: "",
+    lastName: "",
+    email: "",
+    department: "",
+    designation: "",
+    address: "",
+    dateOfBirth: "",
+    dateOfJoining: "",
+    phone: "",
+    reportingManager: "",
+    emergencyContact: "",
+  });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+ 
+  // Fetch initial data
+  useEffect(() => {
+    if (employeeId) {
+      fetchEmployee();
+      fetchDepartments();
+      fetchDesignations();
+    }
+  }, [employeeId]);
+ 
+  // Fetch employees for reporting manager when department/designation changes
+  useEffect(() => {
+    if (formData.department && formData.designation) {
+      fetchEmployeesForReportingManager();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formData.department, formData.designation]);
+ 
+  const fetchEmployee = async () => {
+    try {
+      setLoading(true);
+      const res = await fetch(`/api/employees/${employeeId}`);
+      const data = await res.json();
+      if (data.success && data.data) {
+        const emp = data.data;
+        setEmployee(emp);
+ 
+        // Extract department and designation IDs
+        const departmentId = typeof emp.department === 'object' && emp.department?._id
+          ? emp.department._id
+          : typeof emp.department === 'string'
+            ? emp.department
+            : '';
+ 
+        const designationId = typeof emp.designation === 'object' && emp.designation?._id
+          ? emp.designation._id
+          : typeof emp.designation === 'string'
+            ? emp.designation
+            : '';
+ 
+        setFormData({
+          firstName: emp.firstName || "",
+          lastName: emp.lastName || "",
+          email: emp.email || "",
+          department: departmentId,
+          designation: designationId,
+          address: emp.address || "",
+          dateOfBirth: emp.dateOfBirth ? new Date(emp.dateOfBirth).toISOString().split('T')[0] : "",
+          dateOfJoining: emp.dateOfJoining ? new Date(emp.dateOfJoining).toISOString().split('T')[0] : "",
+          phone: emp.phone || "",
+          reportingManager: emp.reportingManager || "",
+          emergencyContact: emp.emergencyContact || "",
+        });
+ 
+        // Fetch employees for reporting manager after setting department and designation
+        if (departmentId && designationId) {
+          setTimeout(() => fetchEmployeesForReportingManager(), 100);
+        }
+      } else {
+        toast.error(data.error || "Failed to fetch employee");
+        router.push("/dashboard/employee");
+      }
+    } catch (error) {
+      console.error("Error fetching employee:", error);
+      toast.error("An error occurred while fetching employee");
+      router.push("/dashboard/employee");
+    } finally {
+      setLoading(false);
+    }
+  };
+ 
+  const fetchDepartments = async () => {
+    try {
+      const res = await fetch("/api/department?dropdown=true");
+      const data = await res.json();
+      if (data.success) {
+        const filteredDepts = (data.data || []).filter((d: Department) => d.isActive);
+        setDepartments(filteredDepts);
+      }
+    } catch (error) {
+      console.error("Error fetching departments:", error);
+      toast.error("Failed to fetch departments");
+    }
+  };
+ 
+  const fetchDesignations = async () => {
+    try {
+      const res = await fetch("/api/designation?dropdown=true");
+      const data = await res.json();
+      if (data.success) {
+        const filteredDesigs = (data.data || []).filter((d: Designation) => d.isActive);
+        setDesignations(filteredDesigs);
+      }
+    } catch (error) {
+      console.error("Error fetching designations:", error);
+      toast.error("Failed to fetch designations");
+    }
+  };
+ 
+  const fetchEmployeesForReportingManager = async () => {
+    try {
+      const department = formData.department || employee?.department;
+      const designation = formData.designation || employee?.designation;
+ 
+      const deptId = typeof department === 'object' && department?._id
+        ? department._id
+        : typeof department === 'string'
+          ? department
+          : '';
+ 
+      const desigId = typeof designation === 'object' && designation?._id
+        ? designation._id
+        : typeof designation === 'string'
+          ? designation
+          : '';
+ 
+      if (!deptId || !desigId) return;
+ 
+      const res = await fetch(`/api/employees?dropdown=true&department=${deptId}&designation=${desigId}`);
+      const data = await res.json();
+      if (data.success) {
+        // Filter out current employee from reporting manager options
+        const filteredEmployees = (data.data || []).filter((emp: Employee) => emp._id !== employeeId);
+        setEmployees(filteredEmployees);
+      }
+    } catch (error) {
+      console.error("Error fetching employees for reporting manager:", error);
+    }
+  };
+ 
+  const validateForm = () => {
+    const newErrors: Record<string, string> = {};
+    if (!formData.firstName.trim()) newErrors.firstName = "First name is required";
+    if (!formData.lastName.trim()) newErrors.lastName = "Last name is required";
+    if (!formData.email.trim()) newErrors.email = "Email is required";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email))
+      newErrors.email = "Invalid email format";
+    if (!formData.dateOfJoining) newErrors.dateOfJoining = "Date of joining is required";
+    if (!formData.department.trim()) newErrors.department = "Department is required";
+    if (!formData.designation.trim()) newErrors.designation = "Designation is required";
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+ 
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateForm()) return;
+    setSubmitting(true);
+    try {
+      const res = await fetch(`/api/employees/${employeeId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(formData),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success("Employee updated successfully");
+        router.push("/dashboard/employee");
+      } else {
+        toast.error(data.error || "Failed to update employee");
+        setErrors({ submit: data.error || "Failed to update employee" });
+      }
+    } catch (error) {
+      console.error("Error updating employee:", error);
+      toast.error("An error occurred while updating employee");
+      setErrors({ submit: "An error occurred while updating employee" });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+ 
+  const handleChange = (field: string, value: string) => {
+    setFormData((p) => ({ ...p, [field]: value }));
+    if (errors[field]) {
+      const newErr = { ...errors };
+      delete newErr[field];
+      setErrors(newErr);
+    }
+  };
+ 
+  const breadcrumbItems = [
+    { label: "Employees", href: "/dashboard/employee" },
+    { label: "Edit Employee" },
+  ];
+ 
+  if (loading) {
+    return (
+      <PermissionGuard requiredPermission={PERMISSIONS.EMPLOYEES.EDIT}>
+        <div className={`${isSidebarCollapsed ? 'pl-20' : 'pl-64'} min-h-screen bg-slate-50 text-slate-900`}>
+          <div className="max-w-[1600px] mx-auto py-16 px-4">
+            <div className="flex items-center justify-center h-64">
+              <div className="text-lg text-slate-600">Loading employee...</div>
+            </div>
+          </div>
+        </div>
+      </PermissionGuard>
+    );
+  }
+ 
+  if (!employee) {
+    return (
+      <PermissionGuard requiredPermission={PERMISSIONS.EMPLOYEES.EDIT}>
+        <div className={`${isSidebarCollapsed ? 'pl-20' : 'pl-64'} min-h-screen bg-slate-50 text-slate-900`}>
+          <div className="max-w-[1600px] mx-auto py-16 px-4">
+            <div className="flex items-center justify-center h-64">
+              <div className="text-lg text-slate-600">Employee not found</div>
+            </div>
+          </div>
+        </div>
+      </PermissionGuard>
+    );
+  }
+ 
+  return (
+    <PermissionGuard requiredPermission={PERMISSIONS.EMPLOYEES.EDIT}>
+      <div className={`${isSidebarCollapsed ? 'pl-20' : 'pl-64'} min-h-screen bg-slate-50 text-slate-900`}>
+        <div className="max-w-[1600px] mx-auto py-16 px-4">
+          <div className="space-y-6">
+            {/* Breadcrumb */}
+            <div className="flex flex-col md:flex-row justify-between items-center gap-3 mb-0">
+              <div className="text-3xl font-bold">
+                <Breadcrumb title="Edit Employee" items={breadcrumbItems} />
+              </div>
+ 
+              <Link
+                href="/dashboard/employee"
+                className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-700 hover:bg-gray-100 transition"
+              >
+                <ArrowLeft className="w-5 h-4" />
+                <span>Back to Employees</span>
+              </Link>
+            </div>
+ 
+            {/* Error Alert */}
+            {errors.submit && (
+              <div className="relative mb-4 flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-red-700">
+                <i className="ti ti-alert-circle mt-0.5" />
+                <span>{errors.submit}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setErrors((p) => {
+                      const { submit, ...rest } = p;
+                      return rest;
+                    })
+                  }
+                  className="absolute right-3 top-3 text-red-500 hover:text-red-700"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+ 
+            {/* Form */}
+            <form onSubmit={handleSubmit}>
+              <div className="rounded-xl shadow bg-white border border-gray-200">
+                <div className="rounded-t-xl bg-[#3f6ca6] text-white px-6 py-3">
+                  <h4 className="text-lg font-semibold">Employee Information</h4>
+                </div>
+                <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {/* Employee ID - Read Only */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Employee ID
+                    </label>
+                    <input
+                      type="text"
+                      value={employee.employeeId}
+                      disabled
+                      className="w-full rounded-md border border-gray-300 px-3 py-2 bg-gray-50 text-gray-500"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">Employee ID cannot be changed</p>
+                  </div>
+ 
+                  {/* First Name */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      First Name <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.firstName}
+                      onChange={(e) => handleChange("firstName", e.target.value)}
+                      placeholder="Enter first name"
+                      className={`w-full rounded-md border px-3 py-2 focus:outline-none focus:ring-2 ${errors.firstName
+                        ? "border-red-500 focus:ring-red-200"
+                        : "border-gray-300 focus:ring-blue-200"
+                        }`}
+                    />
+                    {errors.firstName && (
+                      <p className="mt-1 text-sm text-red-500">{errors.firstName}</p>
+                    )}
+                  </div>
+ 
+                  {/* Last Name */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Last Name <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.lastName}
+                      onChange={(e) => handleChange("lastName", e.target.value)}
+                      placeholder="Enter last name"
+                      className={`w-full rounded-md border px-3 py-2 focus:outline-none focus:ring-2 ${errors.lastName
+                        ? "border-red-500 focus:ring-red-200"
+                        : "border-gray-300 focus:ring-blue-200"
+                        }`}
+                    />
+                    {errors.lastName && (
+                      <p className="mt-1 text-sm text-red-500">{errors.lastName}</p>
+                    )}
+                  </div>
+
+                  {/* Email */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Email <span className="text-red-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="email"
+                        value={formData.email}
+                        onChange={(e) => handleChange("email", e.target.value)}
+                        placeholder="Enter email"
+                        className={`w-full rounded-md border px-3 py-2 pr-10 focus:outline-none focus:ring-2 ${errors.email
+                          ? "border-red-500 focus:ring-red-200"
+                          : "border-gray-300 focus:ring-blue-200"
+                          }`}
+                      />
+                      <i className="ti ti-mail absolute right-3 top-2.5 text-gray-400" />
+                    </div>
+                    {errors.email && (
+                      <p className="mt-1 text-sm text-red-500">{errors.email}</p>
+                    )}
+                  </div>
+ 
+                  {/* Phone */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Phone</label>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={formData.phone}
+                        onChange={(e) => handleChange("phone", e.target.value)}
+                        placeholder="Enter phone number"
+                        className="w-full rounded-md border border-gray-300 px-3 py-2 pr-10 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                      />
+                      <i className="ti ti-phone absolute right-3 top-2.5 text-gray-400" />
+                    </div>
+                  </div>
+ 
+                  {/* Date of Birth */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Date of Birth
+                    </label>
+                    <input
+                      type="date"
+                      value={formData.dateOfBirth}
+                      onChange={(e) => handleChange("dateOfBirth", e.target.value)}
+                      className="w-full rounded-md border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                    />
+                  </div>
+ 
+                  {/* Date of Joining */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Date of Joining <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="date"
+                      value={formData.dateOfJoining}
+                      onChange={(e) => handleChange("dateOfJoining", e.target.value)}
+                      className={`w-full rounded-md border px-3 py-2 focus:outline-none focus:ring-2 ${errors.dateOfJoining
+                        ? "border-red-500 focus:ring-red-200"
+                        : "border-gray-300 focus:ring-blue-200"
+                        }`}
+                    />
+                    {errors.dateOfJoining && (
+                      <p className="mt-1 text-sm text-red-500">{errors.dateOfJoining}</p>
+                    )}
+                  </div>
+ 
+                  {/* Department */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Department <span className="text-red-500">*</span>
+                    </label>
+                    <Select
+                      options={departments.map((d) => ({ value: d._id, label: d.name }))}
+                      value={
+                        departments
+                          .filter((d) => d._id === formData.department)
+                          .map((d) => ({ value: d._id, label: d.name }))[0] || null
+                      }
+                      onChange={(option) => {
+                        handleChange("department", option ? option.value : "");
+ 
+                        if (!option) {
+                          handleChange("designation", "");
+                        }
+                      }}
+                      placeholder="Select Department"
+                      isClearable
+                      isSearchable
+                      className={errors.department ? "border-red-500" : ""}
+                      styles={{
+                        control: (base, state) => ({
+                          ...base,
+                          borderColor: errors.department ? "#ef4444" : state.isFocused ? "#3b82f6" : "#d1d5db",
+                          boxShadow: state.isFocused && !errors.department ? "0 0 0 2px rgba(59, 130, 246, 0.2)" : "none",
+                        }),
+                        menuList: (base) => ({
+                          ...base,
+                          maxHeight: '120px',
+                          overflowY: 'auto',
+                        }),
+                      }}
+                    />
+ 
+                    {errors.department && (
+                      <p className="mt-1 text-sm text-red-500">{errors.department}</p>
+                    )}
+                  </div>
+ 
+                  {/* Designation */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Designation <span className="text-red-500">*</span>
+                    </label>
+                    <Select
+                      options={designations.map((d) => ({ value: d._id, label: d.title }))}
+                      value={
+                        designations
+                          .filter((d) => d._id === formData.designation)
+                          .map((d) => ({ value: d._id, label: d.title }))[0] || null
+                      }
+                      onChange={(option) => {
+                        handleChange("designation", option ? option.value : "");
+                      }}
+                      placeholder="Select Designation"
+                      isClearable
+                      isSearchable
+                      className={errors.designation ? "border-red-500" : ""}
+                      styles={{
+                        control: (base, state) => ({
+                          ...base,
+                          borderColor: errors.designation ? "#ef4444" : state.isFocused ? "#3b82f6" : "#d1d5db",
+                          boxShadow: state.isFocused && !errors.designation ? "0 0 0 2px rgba(59, 130, 246, 0.2)" : "none",
+                        }),
+                        menuList: (base) => ({
+                          ...base,
+                          maxHeight: '120px',
+                          overflowY: 'auto',
+                        }),
+                      }}
+                    />
+                    {errors.designation && (
+                      <p className="mt-1 text-sm text-red-500">{errors.designation}</p>
+                    )}
+                  </div>
+ 
+                  {/* Reporting Manager */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Reporting Manager
+                    </label>
+                    <Select
+                      options={employees.map((emp) => ({
+                        value: emp._id,
+                        label: `${emp.employeeId} - ${emp.firstName} ${emp.lastName}`,
+                      }))}
+                      value={
+                        employees
+                          .filter((emp) => emp._id === formData.reportingManager)
+                          .map((emp) => ({
+                            value: emp._id,
+                            label: `${emp.employeeId} - ${emp.firstName} ${emp.lastName}`,
+                          }))[0] || null
+                      }
+                      onChange={(option) => handleChange("reportingManager", option ? option.value : "")}
+                      placeholder="Select Reporting Manager"
+                      isClearable
+                      isSearchable
+                      styles={{
+                        control: (base, state) => ({
+                          ...base,
+                          borderColor: errors.designation ? "#ef4444" : state.isFocused ? "#3b82f6" : "#d1d5db",
+                          boxShadow: state.isFocused && !errors.designation ? "0 0 0 2px rgba(59, 130, 246, 0.2)" : "none",
+                        }),
+                        menuList: (base) => ({
+                          ...base,
+                          maxHeight: '120px',
+                          overflowY: 'auto',
+                        }),
+                      }}
+                    />
+ 
+                  </div>
+ 
+                  {/* Emergency Contact */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Emergency Contact
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.emergencyContact}
+                      onChange={(e) => handleChange("emergencyContact", e.target.value)}
+                      placeholder="Enter emergency contact"
+                      className="w-full rounded-md border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                    />
+                  </div>
+ 
+                  {/* Address */}
+                  <div className="md:col-span-2">
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Address
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={formData.address}
+                      onChange={(e) => handleChange("address", e.target.value)}
+                      placeholder="Enter address"
+                      className="w-full rounded-md border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                    />
+                  </div>
+                </div>
+ 
+                {/* Actions */}
+                <div className="flex justify-end gap-3 border-t border-gray-200 px-6 py-4 bg-gray-50 rounded-b-xl">
+                  <Link
+                    href="/dashboard/employee"
+                    className="rounded-md border border-gray-300 bg-white px-5 py-2 text-gray-700 hover:bg-gray-100 transition"
+                  >
+                    Cancel
+                  </Link>
+                  <LoadingButton
+                    type="submit"
+                    loading={submitting}
+                    text="Update Employee"
+                    loadingText="Updating..."
+                    width={180}
+                    className="rounded-md bg-[#3F6CA6] text-white hover:bg-[#355a89] px-5 py-2"
+                  />
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+      <Footer />
+    </PermissionGuard>
+  );
+}
+
+
+
+{/* <div className="flex justify-center items-center p-3.5 bg-blue-400 text-black">
+        <div className="flex items-center bg-white px-2 rounded">
+          <input
+            className="bg-white outline-none px-2 py-1"
+            type="text"
+            placeholder="...search"
+          />
+          <FaSearch className="ml-2 text-black" />
+        </div>
+      </div> */}
+      <Sidebars />
+      {/* <div className="flex">
+        <div className="text-xl w-65 flex flex-col bg-yellow-400 text-black">
+          <h2 className="font-bold text-center border-b-4 pb-3 mb-3 pt-5">School Project</h2>
+          <button
+            onClick={() => router.push("/student")}
+            className="w-full text-left font-bold p-2 rounded-md hover:bg-black hover:text-white transition"
+          >
+            Student
+          </button>
+
+          <button
+            onClick={() => router.push("/teacher")}
+            className="w-full text-left font-bold p-2 rounded-md hover:bg-black hover:text-white transition"
+          >
+            Teacher
+          </button>
+
+          <button
+            onClick={() => router.push("/school")}
+            className="w-full text-left font-bold p-2 rounded-md hover:bg-black hover:text-white transition"
+          >
+            School
+          </button>
+
+          <button
+            onClick={() => router.push("/mark")}
+            className="w-full text-left font-bold p-2 rounded-md hover:bg-black hover:text-white transition"
+          >
+            Mark
+          </button>
+
+          <button
+            onClick={() => router.push("/director")}
+            className="w-full text-left font-bold p-2 rounded-md hover:bg-black hover:text-white transition"
+          >
+            Director
+          </button>
+
+          <button
+            onClick={() => router.push("/employee")}
+            className="w-full text-left font-bold p-2 rounded-md hover:bg-black hover:text-white transition"
+          >
+            Employee
+          </button>
+
+          <button
+            onClick={() => router.push("/fees")}
+            className="w-full text-left font-bold p-2 rounded-md hover:bg-black hover:text-white transition"
+          >
+            Fees
+          </button>
+
+          <button
+            onClick={() => router.push("/library")}
+            className="w-full text-left font-bold p-2 rounded-md hover:bg-black hover:text-white transition"
+          >
+            Library
+          </button>
+
+          <button
+            onClick={() => router.push("/subject")}
+            className="w-full text-left font-bold p-2 rounded-md hover:bg-black hover:text-white transition"
+          >
+            Subject
+          </button>
+
+          <button
+            onClick={() => router.push("/room")}
+            className="w-full text-left font-bold p-2 rounded-md hover:bg-black hover:text-white transition"
+          >
+            Room
+          </button>
+
+          <button
+            onClick={() => router.push("/salary")}
+            className="w-full text-left font-bold p-2 rounded-md hover:bg-black hover:text-white transition"
+          >
+            Salary
+          </button>
+        </div>
+
+
+        {/* <div className="flex-col items-right w-full justify-center items-center"> */}
+
+      {/* <div className="flex-1 bg-gray-100 p-6"> */}
+      <div className="flex flex-row m-auto w-full justify-center items-center min-h-screen font-extrabold text-3xl">
+        {/* <h1 className="text-3xl font-bold text-black text-center"> */}
+        Welcome to Main Page
+        {/* </h1> */}
+      </div>
+    </div> */}
